@@ -8,7 +8,6 @@ export interface AgcGlobal {
   cache?: SiteCache;
   interval?: NodeJS.Timeout;
   starting?: boolean;
-  refreshInFlight?: boolean;
 }
 
 export function getAgcGlobal(): AgcGlobal {

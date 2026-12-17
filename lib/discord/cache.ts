@@ -4,9 +4,7 @@ import {
   GatewayIntentBits,
   GuildScheduledEventStatus,
   Options,
-  type Guild,
   type GuildMember,
-  type PartialGuildMember,
 } from "discord.js";
 import { getAgcGlobal, getGuild } from "@/lib/discord/client";
 import {
@@ -65,7 +63,6 @@ export async function startDiscord(): Promise<void> {
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildScheduledEvents,
     ],
@@ -81,41 +78,11 @@ export async function startDiscord(): Promise<void> {
 
   client.once("clientReady", async () => {
     console.log(`[discord] Logged in as ${client.user?.tag}`);
-    await refresh({ fullTeamSync: true });
+    await refresh();
     if (!g.interval) {
       g.interval = setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
     }
   });
-
-  client.on("shardReady", () => {
-    if (!g.cache?.ready) return;
-    void refreshTeam({ fullSync: true })
-      .then(() => refreshTeamProfiles())
-      .catch((error) =>
-        console.error("[discord] Staff resync after reconnect failed:", error)
-      );
-  });
-
-  client.on("guildMemberUpdate", (oldMember, newMember) => {
-    const hadRole = oldMember.roles.cache.has(STAFF_ROLE_ID);
-    const hasRole = newMember.roles.cache.has(STAFF_ROLE_ID);
-    if (hadRole !== hasRole) {
-      void refreshTeam()
-        .then(() => refreshTeamProfiles())
-        .catch((error) =>
-          console.error("[discord] Team refresh failed:", error)
-        );
-    }
-  });
-
-  client.on(
-    "guildMemberRemove",
-    (member: GuildMember | PartialGuildMember) => {
-      const cache = g.cache;
-      if (!cache) return;
-      cache.team = cache.team.filter((m) => m.id !== member.id);
-    }
-  );
 
   client.on("error", (error) => console.error("[discord] Client error:", error));
 
@@ -149,19 +116,6 @@ function buildTopRoleName(member: GuildMember): string {
   return (top?.name ?? "No Role").replaceAll("๑", "");
 }
 
-function buildTeamList(guild: Guild): GuildMember[] {
-  const role = guild.roles.cache.get(STAFF_ROLE_ID);
-  if (!role) return [];
-  return [...guild.members.cache.values()]
-    .filter((member) => member.roles.cache.has(STAFF_ROLE_ID))
-    .sort((a, b) => {
-      const posA = Math.max(...a.roles.cache.map((r) => r.position));
-      const posB = Math.max(...b.roles.cache.map((r) => r.position));
-      if (posA !== posB) return posB - posA;
-      return a.user.username.localeCompare(b.user.username);
-    });
-}
-
 async function buildTeamMemberView(
   member: GuildMember,
 ): Promise<TeamMemberView> {
@@ -189,28 +143,6 @@ async function buildTeamMemberView(
     }),
     bannerUrl: bannerUrl ?? FALLBACK_BANNER_URL,
   };
-}
-
-async function refreshTeam(options: { fullSync?: boolean } = {}): Promise<void> {
-  const g = getAgcGlobal();
-  const guild = getGuild();
-  const cache = g.cache;
-  if (!guild || !cache || g.refreshInFlight) return;
-  g.refreshInFlight = true;
-  try {
-    if (options.fullSync) {
-      const allMembers = await guild.members.fetch();
-      cache.botCount = allMembers.filter((member) => member.user.bot).size;
-    }
-    const members = buildTeamList(guild);
-    const team: TeamMemberView[] = [];
-    for (const member of members) {
-      team.push(await buildTeamMemberView(member));
-    }
-    cache.team = team;
-  } finally {
-    g.refreshInFlight = false;
-  }
 }
 
 export async function refreshTeamProfiles(): Promise<void> {
@@ -278,7 +210,7 @@ export async function refreshDbTexts(): Promise<void> {
   cache.db.todayJoins = (await getTodayJoins()) ?? "0";
 }
 
-async function refresh(options: { fullTeamSync?: boolean } = {}): Promise<void> {
+async function refresh(): Promise<void> {
   const g = getAgcGlobal();
   const cache = g.cache;
   if (!cache) return;
@@ -287,12 +219,6 @@ async function refresh(options: { fullTeamSync?: boolean } = {}): Promise<void> 
     await refreshDbTexts();
   } catch (error) {
     console.error("[refresh] DB texts failed:", error);
-  }
-  try {
-    await refreshTeam({ fullSync: options.fullTeamSync });
-    await refreshTeamProfiles();
-  } catch (error) {
-    console.error("[refresh] Team failed:", error);
   }
   try {
     await refreshEvents();
